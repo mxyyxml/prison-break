@@ -14,6 +14,7 @@ var home_block = "A"
 var model: CharModel
 var pop: Node                 # Population manager
 var game: Node
+var focus_player = null           # co-op: the player this NPC is currently reacting to
 
 var mode = "routine"
 var activity = ""
@@ -73,6 +74,8 @@ func tick(dt: float, player: Node3D) -> void:
 	var dp = global_position.distance_to(player.global_position)
 	lod_far = dp > 70.0
 	model.visible = dp < 140.0 and not (absf(global_position.y - player.global_position.y) > 4.0 and dp > 30.0)
+	model.tree.active = model.visible                       # animation LOD: hidden NPCs skip pose evaluation
+	model.look_target = player.global_position + Vector3.UP * 1.6 if dp < 5.0 and not asleep and mode != "down" else null
 	set_physics_process(false)
 	dodge_t = maxf(0, dodge_t - dt); bark_t -= dt; speech_t -= dt
 	if flash: flash.light_energy = 4.0 if (GS.is_night() and mode != "activity" and not asleep) else 0.0
@@ -190,7 +193,7 @@ func _move_path(dt: float, running: bool) -> bool:
 		last_pos = global_position
 		if stuck_t > 1.5:
 			stuck_t = 0.0; global_position = Vector3(to.x, to.y + 0.05, to.z) if dist < 3.0 else global_position + dirv * 0.6 + Vector3(0, 0.3, 0)
-	model.play("run" if running else ("walk"), 0.2, spd / (4.8 if running else 1.4))
+	model.move("run" if running else "walk", spd, 0.2)
 	return false
 
 func _face_toward(p: Vector3, dt: float) -> void:
@@ -245,7 +248,7 @@ func _fight(dt: float) -> void:
 	blocking = false
 	if d > 1.15:
 		velocity = to.normalized() * (3.6 if d > 3 else 1.6); velocity.y = -1.0; move_and_slide()
-		model.play("run" if d > 3 else "walk", 0.15)
+		model.move("run" if d > 3 else "walk", 3.6 if d > 3 else 1.6, 0.15)
 	else:
 		model.play("fight_idle", 0.15)
 		# defend against incoming attacks

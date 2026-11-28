@@ -29,7 +29,7 @@ var v = {
 	"shadows": 3, "sdfgi": true, "ssao": true, "ssil": false, "ssr": true, "volumetric": true, "glow": true, "scale": 1.0, "msaa": 1, "taa": false, "draw": 450.0,
 	"master": 0.85, "music": 0.6, "sfx": 0.9, "ambience": 0.8, "voice": 0.9,
 	"sens": 1.0, "pad_sens": 1.0, "invert_y": false, "subtitles": true, "hints": true, "shake": true, "time_scale": 1.0, "difficulty": "Normal", "brightness": 1.0,
-	"binds": {},
+	"binds": {}, "mp_address": "127.0.0.1", "mp_name": "Inmate",
 }
 
 func _ready() -> void:

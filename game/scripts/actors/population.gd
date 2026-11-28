@@ -206,9 +206,22 @@ func director(dt: float) -> void:
 			a.say(story.chatter(a), 3.2)
 
 func update_all(dt: float) -> void:
-	var player = game.player
-	for n in npcs: n.tick(dt, player)
-	director(dt)
+	if not game.mp():
+		var player = game.player
+		for n in npcs: n.tick(dt, player)
+		director(dt); return
+	# co-op server: each NPC reacts to its nearest player (or keeps the one it is chasing / fighting / talking to),
+	# and runs inside that player's context so legality, heat and arrests apply to the right person
+	var groups := {}
+	for n in npcs:
+		var pl = n.focus_player if is_instance_valid(n.focus_player) and n.focus_player.visible and n.mode in ["chase", "fight", "talk", "search"] else game.nearest_player(n.global_position)
+		if pl == null: continue
+		if not groups.has(pl): groups[pl] = []
+		groups[pl].append(n)
+	for pl in groups:
+		game.with_peer(pl.peer_id, func():
+			for n in groups[pl]: n.focus_player = pl; n.tick(dt, pl))
+	if game.player: director(dt)
 
 func save_state() -> Dictionary:
 	var out = {}

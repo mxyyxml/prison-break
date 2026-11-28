@@ -169,6 +169,7 @@ func main_menu(show: bool) -> void:
 	var btns = []
 	if GS.has_any_save(): btns.append(_button("CONTINUE", func(): game.load_game(GS.latest_slot()), 420))
 	btns.append(_button("NEW GAME", func(): game.new_game(), 420))
+	btns.append(_button("MULTIPLAYER", func(): mp_menu(), 420))
 	btns.append(_button("LOAD GAME", func(): open_saves(false), 420))
 	btns.append(_button("SETTINGS", func(): open_settings("menu"), 420))
 	btns.append(_button("CREDITS", func(): credits(), 420))
@@ -191,14 +192,19 @@ func credits() -> void:
 func pause(show: bool) -> void:
 	if pause_menu: pause_menu.queue_free(); pause_menu = null
 	if show:
-		GS.mode = "paused"; get_tree().paused = true; Input.mouse_mode = Input.MOUSE_MODE_VISIBLE; Sound.muffle(true); Sound.ui("ui_open")
+		GS.mode = "paused"; get_tree().paused = not Net.is_mp(); Input.mouse_mode = Input.MOUSE_MODE_VISIBLE; Sound.muffle(true); Sound.ui("ui_open")
 		pause_menu = _fullscreen_panel("Paused"); root.add_child(pause_menu)
 		var body: VBoxContainer = pause_menu.get_meta("body")
 		var h = HBoxContainer.new(); h.add_theme_constant_override("separation", 40); h.size_flags_vertical = Control.SIZE_EXPAND_FILL; body.add_child(h)
 		var v = VBoxContainer.new(); v.custom_minimum_size = Vector2(380, 0); v.add_theme_constant_override("separation", 6); h.add_child(v)
-		for e in [["RESUME", func(): pause(false)], ["INVENTORY", func(): pause(false); open_panel("inventory")], ["MAP", func(): pause(false); open_panel("map")], ["JOURNAL", func(): pause(false); open_panel("journal")],
+		var entries = [["RESUME", func(): pause(false)], ["INVENTORY", func(): pause(false); open_panel("inventory")], ["MAP", func(): pause(false); open_panel("map")], ["JOURNAL", func(): pause(false); open_panel("journal")],
 				["MISSIONS", func(): pause(false); open_panel("missions")], ["SAVE GAME", func(): open_saves(true)], ["LOAD GAME", func(): open_saves(false)], ["SETTINGS", func(): open_settings("pause")],
-				["MAIN MENU", func(): pause(false); game.save_game("auto"); game.show_menu()], ["QUIT TO DESKTOP", func(): game.save_game("auto"); get_tree().quit()]]:
+				["MAIN MENU", func(): pause(false); game.save_game("auto"); game.show_menu()], ["QUIT TO DESKTOP", func(): game.save_game("auto"); get_tree().quit()]]
+		if Net.is_mp():   # co-op: the host saves for everyone; leaving ends your session (the host leaving ends it for all)
+			entries = entries.filter(func(e): return not e[0] in ["LOAD GAME", "SAVE GAME", "MAIN MENU"])
+			if Net.is_server(): entries.insert(5, ["SAVE CO-OP GAME", func(): game.save_game("mp_1")])
+			entries.insert(entries.size() - 1, ["LEAVE SESSION" if Net.is_client() else "END SESSION", func(): pause(false); game.mp_leave("You left the session.")])
+		for e in entries:
 			v.add_child(_button(e[0], e[1], 380))
 		v.get_child(0).grab_focus.call_deferred()
 		var info = VBoxContainer.new(); info.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(info)
@@ -328,6 +334,7 @@ func close_panel() -> void:
 	if pause_menu: pause_menu.visible = true; return
 	if menu: return
 	if panel == null and GS.mode in ["inventory", "map", "journal", "missions", "trade", "document", "panel", "stash"]:
+		if Net.is_client() and GS.mode in ["trade", "panel"]: Net.send_action("close_panel")
 		GS.mode = "play"; Input.mouse_mode = Input.MOUSE_MODE_CAPTURED; get_tree().paused = false
 		if dialogue_npc: game.close_dialogue()
 
@@ -367,9 +374,11 @@ func _inventory(stash_mode: bool) -> void:
 		var g2 = GridContainer.new(); g2.columns = 3; right.add_child(g2)
 		for s in GS.stash:
 			g2.add_child(_item_card(s, func():
+				if Net.is_client(): Net.send_action("stash_take", s.id); close_panel(); return
 				GS.give(s.id, s.n, true); GS.stash.erase(s); close_panel(); open_panel("stash")))
 		if _inv_sel != "" and GS.has(_inv_sel):
 			right.add_child(_button("HIDE " + GS.ITEMS[_inv_sel].name.to_upper(), func():
+				if Net.is_client(): Net.send_action("stash_put", _inv_sel); _inv_sel = ""; close_panel(); return
 				var n = GS.count(_inv_sel); GS.take(_inv_sel, n); var found = false
 				for s in GS.stash:
 					if s.id == _inv_sel: s.n += n; found = true
@@ -385,7 +394,7 @@ func _inventory(stash_mode: bool) -> void:
 			if it.has("use"): right.add_child(_button("USE", func(): game.use_item(_inv_sel); close_panel(); open_panel("inventory"), 500))
 			if it.cat == "weapon": right.add_child(_button("UNEQUIP" if GS.equipped == _inv_sel else "EQUIP", func(): game.use_item(_inv_sel); close_panel(); open_panel("inventory"), 500))
 			if _inv_sel == "uniform": right.add_child(_button("TAKE OFF" if GS.wearing == "uniform" else "PUT ON", func(): game.use_item("uniform"); close_panel(); open_panel("inventory"), 500))
-			if not it.cat in ["evidence", "quest"]: right.add_child(_button("DROP", func(): GS.take(_inv_sel, GS.count(_inv_sel)); _inv_sel = ""; close_panel(); open_panel("inventory"), 500))
+			if not it.cat in ["evidence", "quest"]: right.add_child(_button("DROP", func(): game.drop_item(_inv_sel); _inv_sel = ""; close_panel(); open_panel("inventory"), 500))
 		right.add_child(_label("CRAFTING", F_HEAD, 22, ACCENT))
 		for r in GS.RECIPES:
 			var need = ", ".join(r.need.keys().map(func(k): return "%s %d/%d" % [GS.ITEMS[k].name, GS.count(k), r.need[k]]))
@@ -403,7 +412,15 @@ var offer_mine = {}
 var offer_theirs = {}
 var npc_goods = {}
 func trade_open(n: NPC) -> void:
-	trade_npc = n; offer_mine = {}; offer_theirs = {}
+	trade_npc = n; offer_mine = {}; offer_theirs = {}; _mult_override = -1.0
+	goods_for(n)
+	_trade_ui()
+
+var _mult_override := -1.0
+func trade_mult(n: NPC) -> float: return 1.25 - clampf(GS.opinion(n.id), -50, 50) / 200.0
+
+## The NPC's stock (generated once, kept on the server in multiplayer).
+func goods_for(n: NPC) -> Dictionary:
 	if not npc_goods.has(n.id):
 		var g = {"cigarettes": randi_range(5, 25), "coffee": randi_range(0, 2), "snack": randi_range(0, 3)}
 		if n.id == "lou": g.merge({"lockpick": 1, "sedative": 1, "painkillers": 2, "tape": 2, "wire": 2, "paperclip": 3, "battery": 2, "flashlight": 1, "coffee": 4, "maintkey": 1}, true)
@@ -411,7 +428,21 @@ func trade_open(n: NPC) -> void:
 		elif n.id == "tomas": g.merge({"sugar": 1, "spoon": 1}, true)
 		elif randf() < 0.5: g[["tape", "wire", "paperclip", "battery", "bandage", "book", "lighter", "scrap"][randi() % 8]] = 1
 		npc_goods[n.id] = g
-	_trade_ui()
+	return npc_goods[n.id]
+
+## Server-side trade validation for a remote player (runs in that player's context).
+func server_trade(n: NPC, mine: Dictionary, theirs: Dictionary) -> bool:
+	var goods := goods_for(n)
+	for k in mine:
+		if not (k is String and GS.ITEMS.has(k)) or not (mine[k] is int) or mine[k] <= 0 or GS.count(k) < mine[k] or GS.ITEMS[k].cat in ["evidence", "quest"]: return false
+	for k in theirs:
+		if not (k is String and GS.ITEMS.has(k)) or not (theirs[k] is int) or theirs[k] <= 0 or goods.get(k, 0) < theirs[k]: return false
+	var want := int(ceil(_trade_value(theirs) * trade_mult(n)))
+	if want <= 0 or _trade_value(mine) < want: return false
+	for k in mine: GS.take(k, mine[k]); goods[k] = goods.get(k, 0) + mine[k]
+	for k in theirs: GS.give(k, theirs[k], true); goods[k] -= theirs[k]
+	GS.add_opinion(n.id, 3)
+	return true
 
 func _unoffer(offer: Dictionary, k: String) -> void:
 	offer[k] -= 1
@@ -419,7 +450,8 @@ func _unoffer(offer: Dictionary, k: String) -> void:
 	close_panel(); _trade_ui()
 
 func _craft(r: Dictionary) -> void:
-	if GS.craft(r): Sound.ui("ui_confirm")
+	if Net.is_client(): Net.send_action("craft", str(GS.RECIPES.find(r)))
+	elif GS.craft(r): Sound.ui("ui_confirm")
 	close_panel(); open_panel("inventory")
 
 func _trade_value(d: Dictionary) -> int:
@@ -449,13 +481,15 @@ func _trade_ui() -> void:
 		if not GS.ITEMS[s.id].cat in ["evidence", "quest"]: mine[s.id] = s.n
 	col.call("YOUR ITEMS", mine, offer_mine, true)
 	col.call(trade_npc.display_name.to_upper(), goods, offer_theirs, false)
-	var mult = 1.25 - clampf(GS.opinion(trade_npc.id), -50, 50) / 200.0
+	var mult = _mult_override if _mult_override > 0 else trade_mult(trade_npc)
 	var give = _trade_value(offer_mine); var want = int(ceil(_trade_value(offer_theirs) * mult))
 	var bar = HBoxContainer.new(); body.add_child(bar)
 	var fair = give >= want and want > 0
 	bar.add_child(_label("You offer %d  ·  They ask %d%s" % [give, want, "   (they like you: better prices)" if mult < 1.1 else ""], F_HEAD, 22, GOOD if fair else STEEL))
 	var sp = Control.new(); sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; bar.add_child(sp)
 	var ok = _button("MAKE THE DEAL", func():
+		if Net.is_client():
+			Net.send_trade(game.pop.npcs.find(trade_npc), offer_mine.duplicate(), offer_theirs.duplicate()); offer_mine = {}; offer_theirs = {}; close_panel(); return
 		for k in offer_mine: GS.take(k, offer_mine[k]); goods[k] = goods.get(k, 0) + offer_mine[k]
 		for k in offer_theirs: GS.give(k, offer_theirs[k], true); goods[k] -= offer_theirs[k]
 		GS.add_opinion(trade_npc.id, 3); Sound.ui("ui_confirm"); offer_mine = {}; offer_theirs = {}; close_panel(); _trade_ui(), 280)
@@ -748,7 +782,8 @@ func _process(dt: float) -> void:
 	if progress_box and progress_box.visible:
 		progress_t += dt; progress_bar.value = progress_t / progress_dur * 100.0
 		if progress_t >= progress_dur:
-			progress_box.visible = false; game.player.state = "normal"; Sound.ui("ui_confirm"); progress_cb.call()
+			progress_box.visible = false; game.player.state = "normal"; Sound.ui("ui_confirm")
+			if progress_cb.is_valid(): progress_cb.call()
 	if not hud.visible or game == null or game.player == null: return
 	var p: Player = game.player
 	bars.health.value = GS.health; bars.stamina.value = GS.stamina; bars.hunger.value = GS.hunger; bars.energy.value = GS.energy
@@ -785,6 +820,126 @@ func _process(dt: float) -> void:
 	eye.queue_redraw(); compass.queue_redraw()
 
 # ======================================================================== small custom widgets
+
+# ======================================================================== multiplayer: menus, lobby, server-driven UI
+var mp_panel: Control
+var mp_status_lbl: Label
+var mp_list: VBoxContainer
+var mp_ready := false
+
+func mp_menu() -> void:
+	var c = _fullscreen_panel("Multiplayer — Co-op"); root.add_child(c); _set_panel(c, "mp"); mp_panel = c
+	var body: VBoxContainer = c.get_meta("body")
+	var h = HBoxContainer.new(); h.add_theme_constant_override("separation", 40); h.size_flags_vertical = Control.SIZE_EXPAND_FILL; body.add_child(h)
+	var v = VBoxContainer.new(); v.custom_minimum_size = Vector2(460, 0); v.add_theme_constant_override("separation", 8); h.add_child(v)
+	v.add_child(_label("YOUR NAME", F_HEAD, 18, ACCENT))
+	var name_e = LineEdit.new(); name_e.text = Settings.v.get("mp_name", Net.my_name); name_e.max_length = 16; name_e.name = "mp_name"; v.add_child(name_e)
+	v.add_child(_label("CHARACTER", F_HEAD, 18, ACCENT))
+	var ch = OptionButton.new(); ch.name = "mp_char"
+	for i in Net.CHARACTERS.size():
+		ch.add_item(Net.CHAR_NAMES[Net.CHARACTERS[i]]); if Net.CHARACTERS[i] == Net.my_char: ch.select(i)
+	v.add_child(ch)
+	v.add_child(_label("HOST ADDRESS (to join)  ·  port %d" % Net.PORT, F_HEAD, 18, ACCENT))
+	var addr = LineEdit.new(); addr.text = Settings.v.get("mp_address", "127.0.0.1"); addr.placeholder_text = "e.g. 192.168.1.20 or 192.168.1.20:24680"; v.add_child(addr)
+	var prof = func(): Net.my_name = Net.clean_name(name_e.text); Net.my_char = Net.CHARACTERS[ch.selected]; Settings.v["mp_name"] = Net.my_name; Settings.save_cfg()
+	v.add_child(_button("HOST GAME", func():
+		prof.call()
+		if Net.host(): mp_lobby(), 460))
+	v.add_child(_button("JOIN GAME", func():
+		prof.call(); Settings.v["mp_address"] = addr.text; Settings.save_cfg()
+		var a: String = addr.text.strip_edges(); var port := Net.PORT
+		if a.contains(":"): port = int(a.get_slice(":", 1)); a = a.get_slice(":", 0)
+		if a == "": mp_status_lbl.text = "Enter the host's address."; return
+		if Net.join(a, port): mp_lobby(), 460))
+	v.add_child(_button("BACK", func(): Net.leave(); close_panel(), 460))
+	mp_status_lbl = _label(Net.last_error, F_BODY, 17, STEEL); mp_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; mp_status_lbl.custom_minimum_size = Vector2(460, 0); v.add_child(mp_status_lbl)
+	var info = _label("Co-op for up to 4 players over LAN or the internet (forward UDP port %d on the host).\nThe host runs the prison: guards, inmates, items and missions are shared; each player has their own inventory, health and record.\nIf the host leaves, the session ends (no host migration)." % Net.PORT, F_BODY, 17, STEEL)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; info.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(info)
+	if not Net.status.is_connected(_mp_status): Net.status.connect(_mp_status); Net.lobby_changed.connect(_mp_refresh)
+
+func _mp_status(t: String) -> void:
+	if mp_status_lbl and is_instance_valid(mp_status_lbl): mp_status_lbl.text = t
+
+func mp_lobby() -> void:
+	var c = _fullscreen_panel("Lobby"); root.add_child(c); _set_panel(c, "lobby"); mp_panel = c
+	var body: VBoxContainer = c.get_meta("body")
+	mp_status_lbl = _label("Connecting...", F_HEAD, 20, ACCENT); body.add_child(mp_status_lbl)
+	mp_list = VBoxContainer.new(); mp_list.add_theme_constant_override("separation", 6); mp_list.size_flags_vertical = Control.SIZE_EXPAND_FILL; body.add_child(mp_list)
+	var bar = HBoxContainer.new(); bar.add_theme_constant_override("separation", 16); body.add_child(bar)
+	mp_ready = false
+	if Net.is_server():
+		var st = _button("START (NEW GAME)", func():
+			if not Net.all_ready(): mp_status_lbl.text = "Waiting for everyone to be ready."; return
+			close_panel(); Net.start_game(""), 300); st.name = "start"; bar.add_child(st)
+		if GS.read_save("mp_1").size() > 0: bar.add_child(_button("RESUME CO-OP SAVE", func():
+			if not Net.all_ready(): mp_status_lbl.text = "Waiting for everyone to be ready."; return
+			close_panel(); Net.start_game("mp_1"), 300))
+		mp_status_lbl.text = "Hosting on port %d — share your IP address with friends." % Net.PORT
+	else:
+		bar.add_child(_button("READY", func():
+			mp_ready = not mp_ready; Net.set_profile(Net.my_name, Net.my_char, mp_ready), 240))
+	bar.add_child(_button("LEAVE", func(): Net.leave(); close_panel(), 200))
+	_mp_refresh()
+
+func _mp_refresh() -> void:
+	if mp_list == null or not is_instance_valid(mp_list): return
+	for k in mp_list.get_children(): k.queue_free()
+	for id in Net.peers:
+		var e: Dictionary = Net.peers[id]
+		var host_tag := "  (HOST)" if id == 1 else ""
+		var you := "  — you" if Net.is_mp() and id == Net.my_id() else ""
+		mp_list.add_child(_label("%s%s%s   ·   %s   ·   %s" % [e.name, host_tag, you, Net.CHAR_NAMES.get(e.char, e.char), "READY" if (e.ready or id == 1) else "not ready"], F_HEAD, 22, GOOD if (e.ready or id == 1) else STEEL))
+
+## Server-driven UI calls (see Net.UI_CALLS / RemoteUI).
+func net_ui(method: String, a: Array) -> void:
+	match method:
+		"notify": notify(a[0], a[1])
+		"toast": toast(a[0])
+		"location": location(a[0], a[1])
+		"pa": pa(a[0])
+		"mission_banner": mission_banner(a[0], a[1])
+		"document": document(a[0], a[1])
+		"cinematic_text": cinematic_text(a[0], a[1])
+		"hit_flash": hit_flash()
+		"fade": fade(a[0], a[1])
+		"progress_show": progress_box.visible = true; (progress_box.get_child(0) as Label).text = String(a[0]).to_upper(); progress_t = 0.0; progress_dur = a[1]; progress_cb = Callable()
+		"open_panel": open_panel(a[0])
+		"close_panel": if panel: close_panel()
+		"ending": game.mp_local_ending(a[0], a[1], a[2])
+		"bubble_npc": if a[0] >= 0 and a[0] < game.pop.npcs.size(): bubble(game.pop.npcs[a[0]], a[1], a[2])
+		"dialogue_view": dialogue_view(a[0], a[1], a[2], a[3])
+		"dialogue_end": _remote_dialogue_end()
+		"trade_view": trade_view(a[0], a[1], a[2], a[3])
+
+## Dialogue whose tree lives on the server: show text, send the chosen index back.
+func dialogue_view(npc_idx: int, who: String, text: String, labels: Array) -> void:
+	if npc_idx < 0 or npc_idx >= game.pop.npcs.size(): return
+	var n: NPC = game.pop.npcs[npc_idx]
+	if dialogue_npc != n or dlg == null or not dlg.visible:
+		dialogue_open(n, {"start": "", "nodes": {}})
+	GS.mode = "dialogue"; Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	dlg_name.text = who.to_upper(); dlg_text.text = text; dlg_text.visible_ratio = 0.0; typing = 0.0
+	n.model.say(text)
+	Sound.play("talk", n.global_position + Vector3(0, 1.6, 0), -6.0, n.def.get("pitch", 1.0), 3.0, "Voice")
+	for c in dlg_choices.get_children(): c.queue_free()
+	for i in labels.size():
+		var b = _button("%d.  %s" % [i + 1, labels[i]], func(): Net.send_choice(i), 0)
+		b.add_theme_font_override("font", F_BODY_B); b.add_theme_font_size_override("font_size", 18); dlg_choices.add_child(b)
+	if labels.is_empty(): dlg_choices.add_child(_button("1.  [Leave]", func(): Net.send_action("close_dialogue"), 0))
+
+func _remote_dialogue_end() -> void:
+	if dialogue_npc: dialogue_close()
+	if GS.mode == "dialogue": GS.mode = "play"
+	if panel == null: Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func trade_view(npc_idx: int, who: String, goods: Dictionary, mult: float) -> void:
+	if npc_idx < 0 or npc_idx >= game.pop.npcs.size(): return
+	_remote_dialogue_end()
+	trade_npc = game.pop.npcs[npc_idx]; npc_goods[trade_npc.id] = goods; offer_mine = {}; offer_theirs = {}; _mult_override = mult
+	GS.mode = "trade"; Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_trade_ui()
+
+
 class Compass extends Control:
 	var ui
 	func _draw() -> void:

@@ -49,27 +49,62 @@ var focus = null              # current interaction target {kind, ...}
 var visibility = 0.0         # 0..1 how exposed the player is (for the HUD eye)
 var in_water = false
 var input_enabled = true
+# co-op
+var char_id := "malik"
+var peer_id := 1
+var is_local := true           # false: another player's body (server: client-driven; client: interpolated puppet)
+var mp_zone: Dictionary = {}
+var mp_zone_name := ""
+var net_pos := Vector3.ZERO
+var net_face := 0.0
+var net_anim := "idle"
+var net_speed := 1.0
+var net_upper := ""
+var net_wearing := ""
 
 func _ready() -> void:
 	collision_layer = 2; collision_mask = 1 | 8
 	floor_max_angle = deg_to_rad(50); floor_snap_length = 0.35; safe_margin = 0.02
 	capsule = CapsuleShape3D.new(); capsule.radius = 0.32; capsule.height = 1.8
 	col = CollisionShape3D.new(); col.shape = capsule; col.position.y = 0.9; add_child(col)
-	model = CharModel.new(); add_child(model); model.setup("malik")
+	model = CharModel.new(); add_child(model); model.setup(char_id)
 	yaw_node = Node3D.new(); yaw_node.top_level = true; add_child(yaw_node)
 	pitch_node = Node3D.new(); yaw_node.add_child(pitch_node)
 	arm = SpringArm3D.new(); arm.spring_length = 2.5; arm.collision_mask = 1; arm.margin = 0.15; var sph = SphereShape3D.new(); sph.radius = 0.2; arm.shape = sph
 	pitch_node.add_child(arm)
-	cam = Camera3D.new(); cam.fov = float(Settings.v.fov); cam.near = 0.05; cam.far = 650; arm.add_child(cam); cam.current = true
+	cam = Camera3D.new(); cam.fov = float(Settings.v.fov); cam.near = 0.05; cam.far = 650; arm.add_child(cam); cam.current = is_local
 	flashlight = SpotLight3D.new(); flashlight.spot_range = 22; flashlight.spot_angle = 24; flashlight.light_energy = 0.0; flashlight.shadow_enabled = true
 	flashlight.light_volumetric_fog_energy = 2.0; flashlight.position = Vector3(0.15, 1.45, -0.25); model.add_child(flashlight); flashlight.rotation.x = -0.12
 	Combat.register(self)
 	Settings.changed.connect(func(): cam.fov = float(Settings.v.fov))
-	GS.inventory_changed.connect(_update_outfit)
+	if is_local: GS.inventory_changed.connect(_update_outfit)
+	else: set_physics_process(false)
+
+## Swap the body (co-op character choice) without rebuilding the controller.
+func set_character(id: String) -> void:
+	if id == char_id and model: return
+	char_id = id
+	var old := model
+	model = CharModel.new(); add_child(model); model.setup(char_id); model.rotation.y = facing_yaw
+	if old:
+		flashlight.reparent(model, false); old.queue_free()
+
+## Server-side upkeep for a remote player (runs inside that player's context).
+func server_tick(dt: float) -> void:
+	dodge_t = maxf(0.0, dodge_t - dt)
+	if state == "down":
+		down_t -= dt
+		if down_t <= 0: state = "normal"; model.shot("getup"); Net.player_state(peer_id, "normal"); Net.fx("getup", peer_id)
+		return
+	if attack_t > 0:
+		attack_t -= dt; _attack_tick()
+	_stats(dt)
+	hp = GS.health
 
 func facing() -> Vector3: return -model.global_transform.basis.z.normalized() if model else Vector3.FORWARD
 
 func _unhandled_input(e: InputEvent) -> void:
+	if not is_local: return
 	if not input_enabled or GS.mode != "play": return
 	if e is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var s = 0.0025 * float(Settings.v.sens)
@@ -79,6 +114,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		first_person = not first_person
 	elif e.is_action_pressed("flashlight") and GS.has("flashlight"):
 		flashlight.light_energy = 0.0 if flashlight.light_energy > 0 else 6.0; Sound.play("ui_click")
+		if Net.is_client(): Net.send_action("flashlight", "1" if flashlight.light_energy > 0 else "0")
 
 func _physics_process(dt: float) -> void:
 	if GS.mode == "menu": return
@@ -139,17 +175,12 @@ func _physics_process(dt: float) -> void:
 		if Input.is_action_just_pressed("attack") and attack_t <= 0 and not blocking and GS.stamina > 5: _attack(["jab", "cross", "hook"][combo % 3]); combo += 1
 		elif Input.is_action_just_pressed("heavy") and attack_t <= 0 and GS.stamina > 15: _attack("uppercut")
 		if Input.is_action_just_pressed("dodge") and dodge_t <= 0 and GS.stamina > 12:
+			if Net.is_client(): Net.send_action("dodge")
 			dodge_t = 0.4; GS.stamina -= 12; model.shot("dodge", 1.3); var dd = dir if dir.length() > 0.1 else -facing(); velocity += dd.normalized() * 7.0; Sound.play("whoosh", global_position + Vector3.UP)
 		if Input.is_action_just_pressed("use_item"): game.quick_heal()
 	if attack_t > 0:
 		attack_t -= dt
-		var mv: Dictionary = Combat.MOVES[attack_kind]
-		if not attack_hit and mv.dur - attack_t >= mv.impact:
-			attack_hit = true
-			var bonus = 0.0
-			if GS.equipped != "" and GS.ITEMS[GS.equipped].has("weapon"): bonus = GS.ITEMS[GS.equipped].weapon
-			var tgt = Combat.resolve(self, attack_kind, bonus + GS.rep.get("respect", 0) * 0.02)
-			game.on_player_attack(tgt, attack_kind)
+		if not Net.is_client(): _attack_tick()          # in co-op the server resolves a client's hits
 		if attack_t <= 0 and combo > 0: get_tree().create_timer(0.6).timeout.connect(func(): if attack_t <= 0: combo = 0)
 	_animate(dir, speed)
 	_footsteps(dt, hv.length())
@@ -157,14 +188,28 @@ func _physics_process(dt: float) -> void:
 	if playing: _find_focus()
 	GS.player_pos = global_position; GS.player_yaw = yaw
 
+## Impact frame of the current attack.
+func _attack_tick() -> void:
+	var mv: Dictionary = Combat.MOVES[attack_kind]
+	if not attack_hit and mv.dur - attack_t >= mv.impact:
+		attack_hit = true
+		var bonus = 0.0
+		if GS.equipped != "" and GS.ITEMS[GS.equipped].has("weapon"): bonus = GS.ITEMS[GS.equipped].weapon
+		var tgt = Combat.resolve(self, attack_kind, bonus + GS.rep.get("respect", 0) * 0.02)
+		game.on_player_attack(tgt, attack_kind)
+
 func _attack(kind: String) -> void:
+	if Net.is_client() and is_local: Net.send_attack(kind)
 	var mv: Dictionary = Combat.MOVES[kind]
 	attack_kind = kind; attack_t = mv.dur; attack_hit = false; GS.stamina -= mv.stam
 	model.shot(mv.anim, 1.15); Sound.play("whoosh", global_position + Vector3.UP * 1.4, -8.0)
 	game.emit_noise(global_position, 10.0, "fight")
 
 func take_hit(dmg: float, attacker: Node, kind: String) -> void:
+	if Net.is_client(): return                              # damage is decided by the server
+	if game.mp() and game._cur_pid() != peer_id: game.with_peer(peer_id, take_hit.bind(dmg, attacker, kind)); return
 	if state == "down": return
+	if game.mp() and kind != "blocked": Net.fx("hit", peer_id)
 	var block = kind == "blocked"
 	GS.health -= dmg * (0.6 if GS.injuries.has("painkillers") else 1.0)
 	GS.stamina -= dmg * (1.5 if block else 0.5)
@@ -179,12 +224,13 @@ func take_hit(dmg: float, attacker: Node, kind: String) -> void:
 
 func knock_out() -> void:
 	state = "down"; down_t = 6.0; model.oneshot = ""; model.shot("knockdown"); Sound.play("heavy_hit", global_position)
+	if game.mp(): Net.player_state(peer_id, "down", down_t); Net.fx("knockdown", peer_id)
 	game.on_player_down(last_attacker)
 
 func _landed() -> void:
 	var drop = fall_start - global_position.y
 	if drop > 2.2: model.shot("land"); Sound.play("land", global_position)
-	if drop > 4.5:
+	if drop > 4.5 and not Net.is_client():
 		var dmg = (drop - 4.5) * 12.0; GS.health -= dmg; shake = 0.5
 		if drop > 6: GS.injuries["sprain"] = 1
 		GS.notify.emit("You landed badly.", "bad")
@@ -262,7 +308,10 @@ func start_climb(l: Dictionary, from_top := false) -> void:
 func _climb(dt: float, playing: bool) -> void:
 	var v = 0.0
 	if playing: v = -Input.get_axis("move_back", "move_forward") * -1.0
-	if playing and Input.is_action_just_pressed("crouch"): v = 0; state = "normal"; return
+	if playing and Input.is_action_just_pressed("crouch"):
+		v = 0; state = "normal"
+		if Net.is_client(): Net.send_action("climb_off")
+		return
 	global_position.y += v * 1.8 * dt
 	model.play("climb", 0.15, absf(v) + 0.05)
 	if absf(v) > 0.1: step_t -= dt
@@ -300,14 +349,26 @@ func _camera(dt: float) -> void:
 
 func _animate(dir: Vector3, speed: float) -> void:
 	var hs = Vector2(velocity.x, velocity.z).length()
-	if in_water: model.play("crouch_walk" if hs > 0.2 else "crouch_idle", 0.3); return
+	model.set_upper("block" if blocking and hs > 0.15 else "")
+	if in_water: model.move("swim", hs, 0.3) if hs > 0.2 else model.play("swim", 0.3, 0.4); return
 	if not is_on_floor() and air_t > 0.25: model.play("fall", 0.25); return
-	if blocking: model.play("block", 0.12); return
-	if crouching: model.play("crouch_walk" if hs > 0.2 else "crouch_idle", 0.2, clampf(hs / CROUCH, 0.5, 1.3)); return
+	# body-relative direction: facing the camera while blocking/attacking gives backpedal and sidesteps
+	var local: Vector3 = model.global_transform.basis.inverse() * Vector3(velocity.x, 0, velocity.z)
+	var backwards := local.z > 0.15 and absf(local.z) > absf(local.x)
+	var sideways := absf(local.x) > 0.15 and absf(local.x) > absf(local.z)
+	if crouching:
+		if hs < 0.2: model.play("crouch_idle", 0.2)
+		else: model.move("crouch_back" if backwards else "crouch_walk", hs, 0.2)
+		return
 	if hs < 0.15:
-		model.play("fight_idle" if game.in_combat() else "idle", 0.25)
-	elif hs > 4.5: model.play("sprint" if hs > 5.6 else "run", 0.2, hs / 6.0)
-	else: model.play("injured_walk" if GS.injuries.has("sprain") or GS.health < 25 else "walk", 0.2, clampf(hs / 2.0, 0.6, 1.6))
+		model.play("block" if blocking else ("fight_idle" if game.in_combat() else "idle"), 0.25)
+	elif sideways:
+		# the strafe capture steps to the character's left; played in reverse it steps right
+		model.move("strafe", hs, 0.2)
+		if local.x > 0: model.play("strafe", 0.2, -float(model.tree.get("parameters/speed/scale")))
+	elif backwards: model.move("walk_back", hs, 0.2)
+	elif hs > 4.5: model.move("sprint" if hs > 5.6 else "run", hs, 0.2)
+	else: model.move("injured_walk" if GS.injuries.has("sprain") or GS.health < 25 else "walk", hs, 0.2)
 
 func surface() -> String:
 	if in_water: return "water"
@@ -332,6 +393,10 @@ func _footsteps(dt: float, hs: float) -> void:
 		GS.stats.distance += 1.0
 
 func _stats(dt: float) -> void:
+	if Net.is_client():                                       # vitals are simulated by the server; predict stamina only
+		var r := 18.0 if not sprinting and attack_t <= 0 and not blocking else 0.0
+		if sprinting: GS.stamina -= 14.0 * dt
+		GS.stamina = clampf(GS.stamina + r * dt, 0, 100); hp = GS.health; return
 	var gm = dt * float(Settings.v.time_scale)   # game minutes this frame (1 real second = 1 game minute)
 	var regen = 18.0 if not sprinting and attack_t <= 0 and not blocking else 0.0
 	if GS.injuries.has("ribs"): regen *= 0.5

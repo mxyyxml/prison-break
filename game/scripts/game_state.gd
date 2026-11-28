@@ -200,6 +200,33 @@ func journal_add(title: String, text: String, kind := "story") -> void:
 	journal.push_front({"title": title, "text": text, "kind": kind, "day": day(), "time": clock()})
 	notify.emit("Journal updated: " + title, "journal")
 
+# ---------------------------------------------------------------- multiplayer contexts
+## Fields that belong to one player. Everything else (clock, story flags, missions, world, NPCs) is shared co-op state.
+const PER_PLAYER := ["inv", "stash", "equipped", "wearing", "health", "stamina", "hunger", "energy", "injuries", "heat", "strikes", "stats", "job", "mode", "rel", "memory"]
+const SHARED := ["time", "flags", "missions", "tracked", "journal", "notes_read", "discovered", "rep", "blackout_until", "weather", "world_state"]
+
+## Swappable references (no copies): the server swaps a player's context in while running game logic for them.
+func ctx_capture() -> Dictionary:
+	var d := {}
+	for k in PER_PLAYER: d[k] = get(k)
+	return d
+func ctx_apply(d: Dictionary) -> void:
+	for k in d: set(k, d[k])
+static func fresh_ctx() -> Dictionary:
+	return {"inv": [], "stash": [], "equipped": "", "wearing": "", "health": 100.0, "stamina": 100.0, "hunger": 80.0, "energy": 85.0, "injuries": {},
+		"heat": 0.0, "strikes": 0, "stats": {"fights_won": 0, "fights_lost": 0, "items_found": 0, "days": 1, "escape_attempts": 0, "notes": 0, "distance": 0.0},
+		"job": "", "mode": "play", "rel": {}, "memory": {}}
+## JSON-safe copies for the wire / save files.
+func ctx_export(d: Dictionary) -> Dictionary: return JSON.parse_string(JSON.stringify(d))
+func shared_export() -> Dictionary:
+	var d := {}
+	for k in SHARED: d[k] = get(k)
+	return JSON.parse_string(JSON.stringify(d))
+func shared_apply(d: Dictionary) -> void:
+	for k in d:
+		if k in SHARED: set(k, d[k])
+	for s in inv: s.n = int(s.n)
+
 # ---------------------------------------------------------------- save / load
 const SAVE_DIR := "user://saves/"
 func save_game(slot: String) -> bool:

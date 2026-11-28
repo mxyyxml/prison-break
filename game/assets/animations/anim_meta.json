@@ -1,0 +1,71 @@
+{
+ "speeds": {
+  "walk": 2.186,
+  "run": 5.26,
+  "sprint": 5.298,
+  "crouch_walk": 1.813,
+  "crouch_back": 1.458,
+  "strafe": 1.168,
+  "crawl": 0.645,
+  "push": 1.096,
+  "injured_walk": 0.72,
+  "sneak": 0.381,
+  "climb": 0.997
+ },
+ "loops": [
+  "bag",
+  "bench",
+  "block",
+  "climb",
+  "crawl",
+  "crouch_back",
+  "crouch_idle",
+  "crouch_walk",
+  "cuffed",
+  "down",
+  "fall",
+  "fight_idle",
+  "guard_idle",
+  "idle",
+  "injured_walk",
+  "lean",
+  "push",
+  "pushup",
+  "radio",
+  "run",
+  "shower",
+  "sit",
+  "sit_eat",
+  "sleep",
+  "sneak",
+  "sprint",
+  "strafe",
+  "surrender",
+  "swim",
+  "talk",
+  "walk",
+  "walk_back",
+  "work"
+ ],
+ "events": {
+  "jab": {
+   "impact": 0.3
+  },
+  "uppercut": {
+   "impact": 0.3
+  },
+  "cross": {
+   "impact": 0.3
+  },
+  "hook": {
+   "impact": 0.3
+  },
+  "pickup": {
+   "grab": 0.6
+  },
+  "interact": {
+   "use": 0.333
+  }
+ },
+ "hip_height": 1.0041595697402954
+}

@@ -22,6 +22,7 @@ run/max_fps=0
 GS="*res://scripts/game_state.gd"
 Settings="*res://scripts/settings.gd"
 Sound="*res://scripts/sound.gd"
+Net="*res://scripts/net/net.gd"
 
 [display]
 

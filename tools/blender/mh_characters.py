@@ -3,7 +3,7 @@
 # hair, facial hair, clothing and facial shape keys, and exports one GLB per character (no animations:
 # all characters share the 'game_engine' skeleton and use the common mocap library from mocap.py).
 #   blender -b -P tools/blender/mh_characters.py -- <out_dir> [name,name] [--preview <png_dir>] [--lod]
-import bpy, sys, os, math, random, re
+import bpy, bmesh, json, sys, os, math, random, re
 import numpy as np
 from mathutils import Vector
 
@@ -122,7 +122,7 @@ def images_of(mat):
             out.setdefault(key, n.image)
     return out
 
-def pbr(name, diffuse=None, normal=None, tint=None, rough=0.7, rough_img=None, alpha=False, desaturate=False, metal=0.0, normal_strength=1.0, normalise=True):
+def pbr(name, diffuse=None, normal=None, tint=None, rough=0.7, rough_img=None, alpha=False, desaturate=False, metal=0.0, normal_strength=1.0, normalise=True, flatten=False):
     """Clean Principled material that exports to glTF/Godot unchanged. tint is sRGB."""
     m = bpy.data.materials.new(name); m.use_nodes = True; nt = m.node_tree; b = nt.nodes['Principled BSDF']
     b.inputs['Roughness'].default_value = rough; b.inputs['Metallic'].default_value = metal
@@ -130,7 +130,7 @@ def pbr(name, diffuse=None, normal=None, tint=None, rough=0.7, rough_img=None, a
         tx = nt.nodes.new('ShaderNodeTexImage'); tx.image = diffuse
         col = tx.outputs['Color']
         if desaturate or tint:
-            img = _tinted_copy(diffuse, tint, desaturate, normalise=normalise, keep_alpha=alpha); tx.image = img
+            img = _tinted_copy(diffuse, tint, desaturate, 'flatten' if flatten else None, normalise=normalise, keep_alpha=alpha); tx.image = img
         nt.links.new(col, b.inputs['Base Color'])
         if alpha: nt.links.new(tx.outputs['Alpha'], b.inputs['Alpha']); m.blend_method = 'CLIP'; m.alpha_threshold = 0.4
     elif tint:
@@ -155,6 +155,7 @@ def _tinted_copy(img, tint, desat, extra=None, maxsize=2048, normalise=True, kee
     if desat:
         lum = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         if normalise: lum = lum / max(1e-3, float(np.percentile(lum, 90)))   # normalise so the dye defines the colour
+        if extra == 'flatten': lum = np.maximum(lum, float(np.percentile(lum, 50)) * 0.85); extra = None   # erase printed logos, keep folds
         else: lum = lum * 2.2
         rgb = np.repeat(lum[..., None], 3, axis=2)
     if tint: rgb = rgb * np.array(srgb_to_lin(tint) if False else tint, np.float32)
@@ -191,16 +192,29 @@ def position_map(obj, size):
 def sstep(e0, e1, x):
     t = np.clip((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t)
 
-def hair_fields(P, cov, top, beard, scalp):
-    """Facial-hair and short-scalp-hair density from 3D landmarks (metres; character faces -Y)."""
-    x, y, z = P[..., 0], P[..., 1], P[..., 2]; ax = np.abs(x)
-    chin = top - 0.232; face = cov & (z > chin - 0.07)
+def face_landmarks(bm, top):
+    """Chin height and head depth offset from the midline profile, so hair fields fit every head size and posture."""
+    gi = bm.vertex_groups['body'].index
+    mid = [bm.matrix_world @ v.co for v in bm.data.vertices if abs(v.co.x) < 0.006 and any(g.group == gi for g in v.groups)]
+    def front(z): sl = [p.y for p in mid if abs(p.z - z) < 0.005]; return min(sl) if sl else 1.0
+    nose = min(front(top - k / 100) for k in range(10, 21))
+    chin = top - 0.232
+    for k in range(15, 33):
+        if front(top - k / 100) < nose + 0.045: chin = top - k / 100 - 0.005
+        else: break
+    return {'chin': chin, 'yoff': nose + 0.105}
+
+def hair_fields(P, cov, top, beard, scalp, L=None):
+    """Facial-hair and short-scalp-hair density from 3D landmarks (metres; character faces -Y, y relative to the ear plane)."""
+    L = L or {'chin': top - 0.232, 'yoff': 0.0}
+    x, y, z = P[..., 0], P[..., 1] - L['yoff'], P[..., 2]; ax = np.abs(x)
+    chin = L['chin']; face = cov & (z > chin - 0.07)
     lips = sstep(1.0, 0.75, np.sqrt((x / 0.03) ** 2 + ((z - (chin + 0.047)) / 0.0135) ** 2)) * sstep(-0.05, -0.08, y)
     out_b = np.zeros_like(z)
     if beard:
         cheek_line = chin + 0.052 + 0.065 * sstep(0.03, 0.075, ax)                 # rises from mouth corner to sideburn
         below_cheek = sstep(cheek_line + 0.008, cheek_line - 0.008, z)
-        neck_line = sstep(chin - 0.05, chin - 0.025, z) * sstep(0.06, 0.0, y + 0.02 - ax * 0.4)  # trimmed under the jaw
+        neck_line = sstep(chin - 0.03, chin - 0.008, z) * sstep(0.06, 0.0, y + 0.02 - ax * 0.4)  # trimmed under the jaw
         front = sstep(0.05, 0.0, y)
         full = below_cheek * neck_line * front * (1 - lips)
         must = sstep(0.034, 0.026, ax) * sstep(chin + 0.056, chin + 0.061, z) * sstep(chin + 0.076, chin + 0.07, z) * sstep(-0.05, -0.08, y)
@@ -232,9 +246,12 @@ def build(name):
     reset(); P = CAST[name]; O = OUTFITS[P['outfit']]
     macro = TargetService.get_default_macro_info_dict()
     for k, v in P['macro'].items(): macro[k] = v
-    bm = HumanService.create_human(mask_helpers=True, detailed_helpers=False, extra_vertex_groups=True, feet_on_ground=True, scale=0.1, macro_detail_dict=macro)
+    bm = HumanService.create_human(mask_helpers=True, detailed_helpers=True, extra_vertex_groups=True, feet_on_ground=True, scale=0.1, macro_detail_dict=macro)
     bm.name = 'Body'
     for rel, w in P.get('face', []): target(bm, rel, w)
+    # rig first, fitted to the final body: proxies added afterwards get armature modifiers + weights
+    TargetService.bake_targets(bm)   # the rig fits the basis mesh, so bake macros/face targets into it first
+    HumanService.add_builtin_rig(bm, 'game_engine')
     # proxies
     eyes = HumanService.add_mhclo_asset(find_mhclo('eyes', 'high-poly'), bm, asset_type='Eyes', subdiv_levels=0)
     brows = HumanService.add_mhclo_asset(find_mhclo('eyebrows', P['brows']), bm, asset_type='Eyebrows', subdiv_levels=0)
@@ -245,7 +262,6 @@ def build(name):
     clothes = HumanService.add_mhclo_asset(find_mhclo('clothes', O['clothes']), bm, asset_type='Clothes', subdiv_levels=0)
     shoes = HumanService.add_mhclo_asset(find_mhclo('clothes', O['shoes']), bm, asset_type='Clothes', subdiv_levels=0)
     HumanService.set_character_skin(A('skins', P['skin'], P['skin'] + '.mhmat'), bm, skin_type='GAMEENGINE')
-    HumanService.add_builtin_rig(bm, 'game_engine')
     _expressions(bm)
     FaceService.interpolate_targets(bm)
     _materials(name, P, O, bm, eyes, brows, lashes, teeth, tongue, hair, clothes, shoes)
@@ -291,22 +307,24 @@ def _materials(name, P, O, bm, eyes, brows, lashes, teeth, tongue, hair, clothes
     pelvis_z = 0.95
     gi = bm.vertex_groups['body'].index if 'body' in bm.vertex_groups else None   # skip MakeHuman helper geometry
     head_top = max((bm.matrix_world @ v.co).z for v in bm.data.vertices if gi is None or any(g.group == gi for g in v.groups))
-    beard = P.get('beard'); scalp = P.get('scalp'); ROUGH = [None]
+    beard = P.get('beard'); scalp = P.get('scalp'); ROUGH = [None]; SHELL = {}
+    LM = face_landmarks(bm, head_top); SHELL_LM.update(LM)
     def facial_hair(rgb):
         rgb = rgb * tone
         if not beard and not scalp: return rgb
         size = rgb.shape[0]
         Pm, cov = position_map(bm, size)
-        fb, fs = hair_fields(Pm, cov, head_top, beard, scalp)
+        fb, fs = hair_fields(Pm, cov, head_top, beard, scalp, LM)
         g = np.random.default_rng(7)
         grain = g.random((size, size)).astype(np.float32)                             # individual hairs
         streak = np.repeat(g.random((size, size // 4)).astype(np.float32), 4, axis=1)  # short strand runs
         tex = np.clip(0.45 + 0.55 * (0.6 * grain + 0.4 * streak), 0, 1)
         bc = np.array(P.get('beard_tint', (0.008, 0.006, 0.005) if beard != 'full_grey' else (0.45, 0.44, 0.42)), np.float32)
         sc = np.array(P.get('hair_tint', (0.015, 0.012, 0.01)), np.float32)
-        db = np.clip(fb * (0.25 + 0.75 * tex), 0, 1)[..., None] * 0.97; ds = np.clip(fs * tex, 0, 1)[..., None] * 0.9
+        SHELL['fb'], SHELL['fs'], SHELL['grain'] = fb, fs, grain
+        db = np.clip(fb * (0.25 + 0.75 * tex), 0, 1)[..., None] * 0.6; ds = np.clip(fs * tex, 0, 1)[..., None] * 0.6   # skin shadow; volume comes from the shells
         # roughness: matte hair, slightly glossy lips, skin in between (red channel read by glTF/Godot)
-        lips = sstep(1.0, 0.75, np.sqrt((Pm[..., 0] / 0.03) ** 2 + ((Pm[..., 2] - (head_top - 0.232 + 0.047)) / 0.0135) ** 2)) * cov
+        lips = sstep(1.0, 0.75, np.sqrt((Pm[..., 0] / 0.03) ** 2 + ((Pm[..., 2] - (LM['chin'] + 0.047)) / 0.0135) ** 2)) * cov
         rough = 0.6 + 0.25 * np.maximum(db[..., 0], ds[..., 0]) - 0.15 * lips + 0.05 * (grain - 0.5)
         ROUGH[0] = np.clip(rough, 0.3, 0.95)
         rgb = rgb * (1 - db) + bc * db
@@ -334,8 +352,8 @@ def _materials(name, P, O, bm, eyes, brows, lashes, teeth, tongue, hair, clothes
     if O['top'] is None:
         set_mats(clothes, [pbr('Suit', ims.get('diffuse'), ims.get('normal'), rough=0.75)])
     else:
-        top = pbr('Top', ims.get('diffuse'), ims.get('normal'), tint=O['top'], desaturate=True, rough=0.88)
-        bot = pbr('Bottom', ims.get('diffuse'), ims.get('normal'), tint=O['bottom'], desaturate=True, rough=0.9)
+        top = pbr('Top', ims.get('diffuse'), ims.get('normal'), tint=O['top'], desaturate=True, rough=0.88, flatten=True)
+        bot = pbr('Bottom', ims.get('diffuse'), ims.get('normal'), tint=O['bottom'], desaturate=True, rough=0.9, flatten=True)
         set_mats(clothes, [top, bot])
         mw = clothes.matrix_world
         for poly in clothes.data.polygons: poly.material_index = 1 if (mw @ poly.center).z < pelvis_z + 0.04 else 0
@@ -345,6 +363,67 @@ def _materials(name, P, O, bm, eyes, brows, lashes, teeth, tongue, hair, clothes
         if o: o.name = n; o.data.name = n
     if O.get('belt'): _belt(bm)
     if P.get('glasses'): _glasses(bm)
+    rig = bm.parent
+    if SHELL: _shells(bm, P, SHELL, head_top)
+
+SHELL_LAYERS = 4
+SHELL_LM = {}
+def _shells(bm, P, F, head_top):
+    """Short beard / fade hair as stacked alpha-tested shells over the face (the usual real-time technique for short hair):
+    copies of the hairy skin region pushed out along the normals, each layer keeping only the denser/longer strands."""
+    beard, scalp = P.get('beard'), P.get('scalp')
+    size = F['fb'].shape[0]
+    g = np.random.default_rng(11)
+    strand = np.clip(g.random((size, size)).astype(np.float32) * 0.75 + 0.25 * np.repeat(g.random((size, size // 2)).astype(np.float32), 2, axis=1), 0, 1)
+    dens = np.maximum(F['fb'], F['fs'])
+    alpha = np.clip(dens * strand * 1.05, 0, 1)
+    bc = np.array(P.get('beard_tint', (0.05, 0.04, 0.032) if beard != 'full_grey' else (0.5, 0.49, 0.47)), np.float32)
+    sc = np.array(P.get('hair_tint', (0.05, 0.04, 0.032)), np.float32)
+    wb = (F['fb'] >= F['fs'])[..., None]
+    rgb = np.where(wb, bc, sc) * (0.75 + 0.5 * strand[..., None])
+    px = np.concatenate([np.clip(rgb, 0, 1), alpha[..., None]], axis=2).astype(np.float32)
+    img = bpy.data.images.new('hair_shell', size, size, alpha=True); img.pixels = px.ravel().tolist(); img.pack()
+    if size > 1024: img.scale(1024, 1024)
+    # per-vertex density -> which faces get shells
+    gi = bm.vertex_groups['body'].index
+    me = bm.data; co = np.array([bm.matrix_world @ v.co for v in me.vertices], np.float32).reshape(-1, 1, 3)
+    vb, vs = hair_fields(co, np.ones(co.shape[:2], bool), head_top, beard, scalp, SHELL_LM)
+    vd = np.maximum(vb, vs)[:, 0]; vbeard = (vb >= vs)[:, 0]
+    in_body = np.array([any(gr.group == gi for gr in v.groups) for v in me.vertices])
+    sh = bm.copy(); sh.data = me.copy(); sh.name = sh.data.name = 'Shell'
+    bm.users_collection[0].objects.link(sh)
+    for m in list(sh.modifiers):
+        if m.type != 'ARMATURE': sh.modifiers.remove(m)
+    b = bmesh.new(); b.from_mesh(sh.data); b.verts.ensure_lookup_table()
+    step = {v: (0.0016 if vbeard[v.index] else 0.0009) for v in b.verts}   # beard grows longer than a skin fade
+    keep = lambda f: all(in_body[v.index] for v in f.verts) and max(vd[v.index] for v in f.verts) > 0.04
+    bmesh.ops.delete(b, geom=[f for f in b.faces if not keep(f)], context='FACES')
+    bmesh.ops.delete(b, geom=[v for v in b.verts if not v.link_faces], context='VERTS')
+    b.verts.ensure_lookup_table(); b.normal_update()
+    shapes = list(b.verts.layers.shape.values())
+    base_faces = list(b.faces)
+    layers = [base_faces]
+    for i in range(1, SHELL_LAYERS):
+        d = bmesh.ops.duplicate(b, geom=base_faces)
+        layers.append([e for e in d['geom'] if isinstance(e, bmesh.types.BMFace)])
+        vmap = d['vert_map']
+        for ov, nv in vmap.items():
+            if ov in step and nv not in step: step[nv] = step[ov]; nv.normal = ov.normal
+    for i, faces in enumerate(layers):
+        for f in faces: f.material_index = i
+        vs_ = {v for f in faces for v in f.verts}
+        for v in vs_:
+            off = v.normal * step[v] * (i + 1)
+            v.co += off
+            for sl in shapes: v[sl] = v[sl] + off
+    b.to_mesh(sh.data); b.free()
+    mats = []
+    for i in range(SHELL_LAYERS):
+        m = pbr('Shell%d' % i, img, None, rough=0.75, alpha=True)
+        m.alpha_threshold = 0.15 + 0.2 * i if hasattr(m, 'alpha_threshold') else 0
+        mats.append(m)
+    set_mats(sh, mats)
+    print('SHELLS', len(sh.data.polygons), 'faces', flush=True)
 
 def _attach(obj, bone, bm):
     rig = bm.parent
@@ -370,6 +449,14 @@ def _glasses(bm):
 def export(name, bm):
     ExportService.bake_modifiers_remove_helpers(bm, bake_masks=True, bake_subdiv=False, remove_helpers=True, also_proxy=True)
     rig = bm.parent
+    pel = rig.matrix_world @ rig.data.bones['pelvis'].head_local
+    zmin = min((bm.matrix_world @ v.co).z for v in bm.data.vertices)
+    unskinned = [o.name for o in rig.children_recursive if o.type == 'MESH' and not any(m.type == 'ARMATURE' for m in o.modifiers)]
+    assert not unskinned and pel.z > 0.7, ('rig not fitted', tuple(pel), unskinned)
+    O = OUTFITS[CAST[name]['outfit']]
+    top = max((bm.matrix_world @ v.co).z for v in bm.data.vertices)
+    with open(os.path.join(OUT, f'{name}.json'), 'w') as f:   # read by CharModel: baked dye (for re-tinting) and proportions
+        json.dump({'top': O['top'], 'bottom': O['bottom'], 'height': round(top, 3), 'hip': round(pel.z, 3)}, f)
     bpy.ops.object.select_all(action='DESELECT')
     rig.select_set(True)
     for o in rig.children_recursive: o.select_set(True)
