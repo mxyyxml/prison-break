@@ -832,6 +832,7 @@ class MapView extends Control:
 	var zoom = 2.2
 	var pan = Vector2.ZERO
 	var drag = false
+	var user_zoom = false
 	func _gui_input(e: InputEvent) -> void:
 		if e is InputEventMouseButton:
 			if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]: user_zoom = true

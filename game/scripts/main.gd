@@ -764,5 +764,8 @@ func _smoke_test() -> void:
 	await _boot()
 	new_game(true)
 	await get_tree().create_timer(3.0).timeout
+	# every UI/gameplay script must have compiled (a parse error leaves a script without its methods)
+	for scr in ["res://scripts/ui/ui.gd", "res://scripts/story.gd", "res://scripts/actors/npc.gd", "res://scripts/actors/player.gd", "res://scripts/world/world.gd"]:
+		if not (load(scr) as GDScript).can_instantiate(): print("SMOKE_FAIL compile ", scr); get_tree().quit(1); return
 	print("SMOKE_OK npcs=%d draws=%d" % [pop.npcs.size(), world.draws])
 	get_tree().quit()
