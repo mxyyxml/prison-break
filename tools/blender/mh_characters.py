@@ -427,9 +427,12 @@ def _shells(bm, P, F, head_top):
     print('SHELLS', len(sh.data.polygons), 'faces', flush=True)
 
 def _attach(obj, bone, bm):
+    """Rigidly skin a prop to one bone (bone-parented objects don't survive the glTF -> Godot trip in place)."""
     rig = bm.parent
-    obj.parent = rig; obj.parent_type = 'BONE'; obj.parent_bone = bone
-    obj.matrix_parent_inverse = (rig.matrix_world @ rig.pose.bones[bone].matrix).inverted()
+    mw = obj.matrix_world.copy()
+    obj.parent = rig; obj.matrix_world = mw
+    vg = obj.vertex_groups.new(name=bone); vg.add(range(len(obj.data.vertices)), 1.0, 'REPLACE')
+    obj.modifiers.new('Armature', 'ARMATURE').object = rig
 
 def _belt(bm):
     rig = bm.parent
