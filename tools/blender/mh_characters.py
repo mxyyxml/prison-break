@@ -443,10 +443,12 @@ def _belt(bm):
     _attach(belt, 'pelvis', bm)
 
 def _glasses(bm):
-    rig = bm.parent; hb = rig.pose.bones['head']
-    hp = rig.matrix_world @ hb.head
+    eyes = bpy.data.objects['Eyes']                       # place the lenses on this face's actual eyes
+    bb = [eyes.matrix_world @ Vector(c) for c in eyes.bound_box]
+    cx = (min(v.x for v in bb) + max(v.x for v in bb)) / 2; half = (max(v.x for v in bb) - min(v.x for v in bb)) / 4
+    front = min(v.y for v in bb) - 0.012; cz = (min(v.z for v in bb) + max(v.z for v in bb)) / 2
     for s in (1, -1):
-        bpy.ops.mesh.primitive_torus_add(major_radius=0.019, minor_radius=0.0018, location=(s * 0.032, -0.098, hp.z + 0.085), rotation=(math.pi / 2, 0, 0))
+        bpy.ops.mesh.primitive_torus_add(major_radius=0.019, minor_radius=0.0018, location=(cx + s * half, front, cz), rotation=(math.pi / 2, 0, 0))
         g = bpy.context.active_object; g.name = 'Glasses'; g.data.materials.append(pbr('Frame', None, None, tint=(0.05, 0.05, 0.05), rough=0.3, metal=0.6))
         _attach(g, 'head', bm)
 
