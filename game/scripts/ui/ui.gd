@@ -834,15 +834,14 @@ class MapView extends Control:
 	var drag = false
 	func _gui_input(e: InputEvent) -> void:
 		if e is InputEventMouseButton:
-			if zoom == 0.0: return
+			if e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]: user_zoom = true
 			if e.button_index == MOUSE_BUTTON_WHEEL_UP: zoom = minf(8, zoom * 1.15); queue_redraw()
 			elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: zoom = maxf(0.8, zoom / 1.15); queue_redraw()
 			elif e.button_index == MOUSE_BUTTON_LEFT: drag = e.pressed
 		elif e is InputEventMouseMotion and drag: pan += e.relative; queue_redraw()
 	func w2m(p: Vector3) -> Vector2: return size / 2 + pan + Vector2(p.x, p.z) * zoom
 	func _draw() -> void:
-		if zoom == 0.0 and size.x > 100: zoom = minf(size.x / 250.0, size.y / 205.0)
-		if zoom == 0.0: return
+		if not user_zoom: zoom = minf(size.x / 250.0, size.y / 205.0)  # keep fitting until the player zooms
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.06, 0.055))
 		var W: PrisonWorld = game.world
 		var a = w2m(Vector3(-PrisonWorld.FENCE_X, 0, -PrisonWorld.FENCE_Z)); var b = w2m(Vector3(PrisonWorld.FENCE_X, 0, PrisonWorld.FENCE_Z))
