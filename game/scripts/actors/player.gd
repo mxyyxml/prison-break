@@ -356,8 +356,8 @@ func _update_outfit() -> void:
 	model_outfit()
 
 func model_outfit() -> void:
-	if GS.wearing == "uniform": model.set_outfit(Color(0.035, 0.05, 0.085), Color(0.015, 0.015, 0.017))
-	else: model.set_outfit(Color(0.55, 0.13, 0.02), Color(0.55, 0.13, 0.02))
+	if GS.wearing == "uniform": model.set_outfit(Color(0.2, 0.25, 0.32), Color(0.13, 0.13, 0.14))  # sRGB of the Blender linear colours
+	else: model.set_outfit(Color(0.77, 0.4, 0.15), Color(0.77, 0.4, 0.15))
 
 ## Pick the best interaction target in front of the player.
 func _find_focus() -> void:
