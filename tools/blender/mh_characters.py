@@ -452,7 +452,7 @@ def export(name, bm):
     rig = bm.parent
     pel = rig.matrix_world @ rig.data.bones['pelvis'].head_local
     zmin = min((bm.matrix_world @ v.co).z for v in bm.data.vertices)
-    unskinned = [o.name for o in rig.children_recursive if o.type == 'MESH' and not any(m.type == 'ARMATURE' for m in o.modifiers)]
+    unskinned = [o.name for o in rig.children_recursive if o.type == 'MESH' and o.parent_type != 'BONE' and not any(m.type == 'ARMATURE' for m in o.modifiers)]
     assert not unskinned and pel.z > 0.7, ('rig not fitted', tuple(pel), unskinned)
     O = OUTFITS[CAST[name]['outfit']]
     top = max((bm.matrix_world @ v.co).z for v in bm.data.vertices)
