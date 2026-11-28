@@ -35,6 +35,7 @@ var _clips := {}
 var _id := ""
 
 func setup(char_id: String, tint := Color(1, 1, 1)) -> CharModel:
+	if not ResourceLoader.exists("res://assets/models/characters/%s.glb" % char_id): push_warning("missing model " + char_id); char_id = "malik"
 	if not _scenes.has(char_id): _scenes[char_id] = load("res://assets/models/characters/%s.glb" % char_id)
 	var jp := "res://assets/models/characters/%s.json" % char_id
 	if FileAccess.file_exists(jp): info = JSON.parse_string(FileAccess.get_file_as_string(jp))

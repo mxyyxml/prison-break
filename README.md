@@ -35,6 +35,45 @@ Keyboard/mouse bindings are rebindable in Settings → Controls. Xbox-style cont
 | Dialogue choices | 1–4 | – |
 | Quick save / load · Pause | F5 / F9 · Esc | Start |
 
+## Co-op multiplayer (2–4 players)
+
+Main menu → **Multiplayer**. Pick a name and a character (Malik Carter, Dre, Mateo, Hollis or Tyrell), then:
+
+- **Host Game:** your PC runs the prison. Share your IP address. For internet play, forward **UDP 24680** on your router.
+- **Join Game:** enter the host's address (`192.168.1.20` or `192.168.1.20:24680`). Mark yourself **Ready**; the host presses **Start**, or **Resume co-op save**.
+- Players can also drop in to a session that is already running.
+
+**Dedicated server** (no local player), plus command-line shortcuts:
+```
+DeadlockTheEscape.exe --headless -- --server [--port=24680] [--load=mp_1]
+DeadlockTheEscape.exe -- --host --name=Ana --char=malik
+DeadlockTheEscape.exe -- --join=192.168.1.20 --name=Ben --char=player_1
+```
+
+**What the server owns:**
+- Movement checks: per-packet speed limits, wall ray-checks, and teleport detection with snap-back.
+- Guard and inmate AI.
+- Doors, cameras and searchlights.
+- Combat, damage and knock-outs.
+- Every inventory change: pickups, containers, crafting, trading, stash, item use.
+- Dialogue: the dialogue tree runs on the server; clients only see text and send a choice index.
+- Missions, arrests, segregation, sleep and escape endings.
+
+Clients send requests. Each request is type-checked, rate-limited (a token bucket per player; flooding gets you kicked), and validated against the server's own state: distance, ownership, recipe, trade value, the dialogue options actually offered.
+
+**What is shared and what is per player:**
+- **Shared:** the clock, the story and missions, the prison itself, and the NPCs.
+- **Per player:** inventory, stash, health, stamina, hunger, energy, injuries, heat, strikes, and NPC opinions of you.
+- **Arrests** send only that player to segregation.
+- **Sleeping** happens when everyone is in their bunk.
+- **Each escape** ends the game for that player, and the others play on.
+- **Saves:** the host saves the whole session (`Save co-op game` / autosave `mp_auto`). Each player's record is stored by name and restored when they rejoin, including after a disconnect.
+
+**Limitations:**
+- No host migration. If the host leaves, the session ends for everyone (an autosave is written first).
+- Fall damage depends on the client's "on floor" flag.
+- Movement is validated, but there is no full server-side physics re-simulation.
+
 ## The game
 
 - **Ashgrove Maximum Security Penitentiary:**
@@ -78,7 +117,8 @@ Keyboard/mouse bindings are rebindable in Settings → Controls. Xbox-style cont
 
 ```
 game/                      Godot project (open project.godot in Godot 4.3)
-  assets/models/characters 25 rigged, animated characters (.glb) — from tools/blender/characters.py
+  assets/models/characters 31 realistic rigged characters (.glb + .json) — from tools/blender/mh_characters.py
+  assets/animations        shared motion-capture library (51 clips) — from tools/blender/mocap.py
   assets/models/props      70 modular kit pieces & props (.glb) — from tools/blender/props.py
   assets/textures          18 tileable PBR sets baked in Blender — from tools/blender/materials.py
   assets/audio             SFX / ambience / music (.wav) — from tools/audio/synth.py
@@ -95,7 +135,8 @@ build/DeadlockTheEscape-Setup-1.0.0.exe   Windows installer
 
 ```bash
 blender -b -P tools/blender/materials.py  -- game/assets/textures 1024
-blender -b -P tools/blender/characters.py -- game/assets/models/characters
+blender -b -P tools/blender/mh_characters.py -- game/assets/models/characters        # needs the MPFB extension + MakeHuman CC0 assets
+blender -b -P tools/blender/mocap.py -- <cmu_asf_amc_dir> game/assets/animations/animations.glb game/assets/animations/anim_meta.json
 blender -b -P tools/blender/props.py      -- game/assets/models/props
 python3 tools/audio/synth.py game/assets/audio
 godot --headless --path game --editor --quit-after 3          # import assets
@@ -106,6 +147,8 @@ cd tools/build && makensis installer.nsi
 
 Self-tests:
 - `DeadlockTheEscape --headless -- --smoke-test` boots the whole game and exits with `SMOKE_OK`.
+- `tools/test_mp.sh` starts a dedicated server and two headless clients on one machine and runs the multiplayer checks: connection, NPC/player sync, movement validation, cheat rejection, reconnect/restore, co-op save, per-player arrest and escape.
+- `godot --path game -s scripts/dev/anim_test.gd -- <character> <out_dir> [clips]` renders a character playing clips (animation review).
 - In the editor build, `-- --sim` runs a scripted 40-step simulation (fights, save/load, arrest, sleep).
 - In the editor build, `-- --shots` captures UI and scene screenshots.
 
@@ -116,4 +159,18 @@ Self-tests:
   - The packaged Linux build of the same project and the same `.pck` passed the boot test.
   - The Windows `.exe` is the official Godot 4.3 x64 release template with the game pack. Its PE structure and embedded icon were verified, but **it was not executed**: Wine would not start in the build sandbox. Please report anything that misbehaves on real Windows hardware.
 - **Engine.** Unreal Engine 5 and Substance Painter weren't available in the build environment. Godot 4.3 (Forward+ with SDFGI, volumetric fog, SSR, SSAO and subsurface skin) and Blender procedural material baking were used instead.
-- **Characters** are procedurally sculpted and rigged in Blender. They are stylised-realistic, not scan-quality humans. Lip-sync drives viseme shape keys from dialogue text; there is no recorded voice acting.
+- **Characters** are built from the CC0 MakeHuman base mesh and assets through the MPFB Blender extension. Each one gets:
+  - its own body proportions and face shape, including asymmetry;
+  - eyes, lids, brows, lashes, teeth and tongue;
+  - CC0 skin textures with painted roughness and subsurface scattering in Godot;
+  - short hair and beards as alpha-tested shell layers;
+  - dyed fabric uniforms, shoes and belts;
+  - facial shape keys for blinking, visemes and expressions.
+
+  They are realistic game characters, not photogrammetry scans. Hair is limited to short styles and the MakeHuman hair meshes.
+- **Animation** uses real motion capture from the CMU Graphics Lab Motion Capture Database (mocap.cs.cmu.edu; free for any use). It is retargeted in Blender onto the shared skeleton.
+  - Godot re-grounds each clip per character so the feet land on the floor.
+  - Locomotion playback speed is matched to ground speed so feet don't slide.
+  - A few rare actions are hand-keyed poses: surrender, cuffed, radio, wave, shower, push-ups, bench, swim, mantle, hit, stagger.
+  - There is no IK foot placement on slopes or stairs, no turn-in-place clips, and strafing right plays the left-strafe capture in reverse.
+  - Lip-sync drives viseme shape keys from the dialogue text; there is no recorded voice acting.

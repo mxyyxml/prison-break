@@ -65,6 +65,9 @@ func _boot() -> void:
 	if "--shots" in OS.get_cmdline_user_args():
 		var sh = load("res://scripts/dev/shots.gd").new(); add_child(sh); sh.run(self); return
 	var args := OS.get_cmdline_user_args()
+	var test_role := _arg(args, "--mp-test", "")
+	if test_role != "":
+		var t = load("res://scripts/dev/mp_test.gd").new(); add_child(t); t.start.call_deferred(self, test_role)
 	if "--server" in args: _dedicated(args); return
 	if "--host" in args or Array(args).any(func(a): return a.begins_with("--join")): _cli_mp(args); return
 	if "--autostart" in args: new_game(true)
@@ -1399,7 +1402,7 @@ func _dedicated(args: PackedStringArray) -> void:
 	Net.my_name = "Server"
 	var port := int(_arg(args, "--port", str(Net.PORT)))
 	if not Net.host(port, true): printerr("DEDICATED: ", Net.last_error); get_tree().quit(1); return
-	if player: Combat.unregister(player); player.queue_free(); player = null
+	if player: Combat.unregister(player); player.set_physics_process(false); player.set_process_unhandled_input(false); player.queue_free(); player = null
 	Net.in_game = true
 	mp_begin_server(_arg(args, "--load", ""))
 	print("DEDICATED SERVER READY on port %d" % port)

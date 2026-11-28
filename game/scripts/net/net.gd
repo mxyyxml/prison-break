@@ -39,6 +39,7 @@ var tp_seq := 0              # client: last teleport counter received from the s
 var snap_npcs: Array = []    # client: latest NPC states
 var snap_players := {}       # client: id -> state
 var snap_time := 0.0
+var ui_calls := 0            # client: server-driven UI calls received (diagnostics/tests)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -282,6 +283,7 @@ func ui_call(id: int, method: String, args: Array) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func _s_ui(method: String, args: Array) -> void:
+	ui_calls += 1
 	if method in UI_CALLS and game: game.ui_local.net_ui(method, args)
 
 func correct(id: int, pos: Vector3, state := "") -> void:

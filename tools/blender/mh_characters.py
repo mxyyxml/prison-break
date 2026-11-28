@@ -99,6 +99,7 @@ for i, (race, hair, beard) in enumerate([(1, 'short04', 'stubble'), (3, 'short03
 # ----------------------------------------------------------------------------- helpers
 def reset():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    _tint_cache.clear()   # cached images belong to the previous scene
 
 def target(basemesh, rel, w):
     p = os.path.join(TGT, rel + '.target.gz')
