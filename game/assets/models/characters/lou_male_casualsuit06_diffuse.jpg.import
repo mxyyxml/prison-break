@@ -1,0 +1,38 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://dnf0bsomtl0ww"
+path.s3tc="res://.godot/imported/lou_male_casualsuit06_diffuse.jpg-863ee81440d31cdb3a4958582b4da95a.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "ca5950a6cce49d390f383fbec74eb3ff"
+}
+
+[deps]
+
+source_file="res://assets/models/characters/lou_male_casualsuit06_diffuse.jpg"
+dest_files=["res://.godot/imported/lou_male_casualsuit06_diffuse.jpg-863ee81440d31cdb3a4958582b4da95a.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=1024
+detect_3d/compress_to=1

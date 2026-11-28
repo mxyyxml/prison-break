@@ -1,0 +1,38 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://brkfg8lbt4jjo"
+path.s3tc="res://.godot/imported/bruno_grey_eye.png-72a37cb42e0433f32538ecbc1f3a76f4.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "bab488924bb8b8f12862528291443483"
+}
+
+[deps]
+
+source_file="res://assets/models/characters/bruno_grey_eye.png"
+dest_files=["res://.godot/imported/bruno_grey_eye.png-72a37cb42e0433f32538ecbc1f3a76f4.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/hdr_compression=1
+compress/normal_map=0
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=0
+roughness/src_normal=""
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=1024
+detect_3d/compress_to=1

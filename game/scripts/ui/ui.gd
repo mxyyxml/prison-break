@@ -664,7 +664,8 @@ func notify(t: String, kind := "info") -> void:
 	notes_box.add_child(pc); notes_box.move_child(pc, 0)
 	if kind in ["item", "good"]: Sound.ui("notify")
 	pc.modulate.a = 0; var tw = create_tween(); tw.tween_property(pc, "modulate:a", 1.0, 0.25); tw.tween_interval(4.5); tw.tween_property(pc, "modulate:a", 0.0, 0.6); tw.tween_callback(pc.queue_free)
-	while notes_box.get_child_count() > 6: notes_box.get_child(notes_box.get_child_count() - 1).queue_free()
+	while notes_box.get_child_count() > 6:   # remove now: queue_free alone keeps the count up and this loop would never end
+		var old_note := notes_box.get_child(notes_box.get_child_count() - 1); notes_box.remove_child(old_note); old_note.queue_free()
 
 func mission_banner(head: String, title: String) -> void:
 	var c = VBoxContainer.new(); c.anchor_left = 0.5; c.anchor_right = 0.5; c.position = Vector2(-400, 140); c.custom_minimum_size = Vector2(800, 0); root.add_child(c)

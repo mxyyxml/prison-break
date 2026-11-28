@@ -7,5 +7,3 @@ build/linux/
 # textures Godot extracts from character GLBs at import time
 game/assets/models/characters/*.png
 game/assets/models/characters/*.jpg
-game/assets/models/characters/*.png.import
-game/assets/models/characters/*.jpg.import

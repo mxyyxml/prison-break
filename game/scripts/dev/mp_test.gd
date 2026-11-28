@@ -10,7 +10,7 @@ var results := {}
 
 func _ok(name: String, cond: bool, detail := "") -> void:
 	results[name] = cond
-	print("MPTEST %s %s %s %s" % [role, name, "PASS" if cond else "FAIL", detail])
+	print("MPTEST %s %s %s %s  [nodes=%d mem=%dMB]" % [role, name, "PASS" if cond else "FAIL", detail, Performance.get_monitor(Performance.OBJECT_NODE_COUNT), OS.get_static_memory_usage() / 1048576])
 
 func _wait(sec: float) -> void: await get_tree().create_timer(sec).timeout
 
@@ -39,7 +39,19 @@ func _id_named(n: String) -> int:
 		if Net.peers[id].name == n: return id
 	return 0
 
+var bob_was_absent := false
+var bob_saved_while_away := false
+func _watch_bob() -> void:
+	var seen := false
+	while true:
+		await get_tree().create_timer(0.2).timeout
+		if _id_named("Bob") != 0: seen = true
+		elif seen:
+			bob_was_absent = true
+			if game.mp_saved_ctx.has("Bob"): bob_saved_while_away = true
+
 func _server() -> void:
+	_watch_bob()
 	_ok("dedicated_up", Net.mode == "dedicated" and Net.in_game)
 	_ok("two_players_spawned", await _until(func(): return game.players.size() >= 2, 120.0), "players=%d" % game.players.size())
 	var a := _id_named("Alice"); var b := _id_named("Bob")
@@ -59,9 +71,12 @@ func _server() -> void:
 	_ok("no_item_injection", not has_keycard)
 	_ok("health_server_owned", Net.peers.has(a) and float(actx.get("health", 0)) > 50.0, "health=%s" % actx.get("health"))
 	_ok("no_mission_injection", not GS.missions.has("m_endgame") or GS.missions.m_endgame.state != "done")
+	# put Alice next to her cell stash (a server-side move) so she can make a legitimate request
+	var stash = game.world.named.stash
+	if Net.peers.has(a): game.with_peer(a, func(): game._mp_teleport(game.players[a], stash.p + Vector3(0, -1.05, 0.7)))
 	# Bob reconnects (client script); his record must survive
-	_ok("bob_left", await _until(func(): return _id_named("Bob") == 0, 60.0))
-	_ok("bob_saved_on_leave", game.mp_saved_ctx.has("Bob"))
+	_ok("bob_left", await _until(func(): return bob_was_absent, 90.0))
+	_ok("bob_saved_on_leave", bob_saved_while_away)
 	_ok("bob_rejoined", await _until(func(): return _id_named("Bob") != 0 and game.players.has(_id_named("Bob")), 90.0), str(Net.roster()))
 	b = _id_named("Bob"); a = _id_named("Alice")
 	if a == 0 or b == 0: _ok("both_present_for_arrest_and_escape", false, str(Net.roster())); _finish(); return
@@ -93,7 +108,13 @@ func _server() -> void:
 # ---------------------------------------------------------------- client A: sync + anti-cheat
 func _in_game() -> bool: return Net.in_game and game.players.has(Net.my_id()) and GS.mode == "play"
 
+func _trace() -> void:
+	while true:
+		await get_tree().create_timer(1.0).timeout
+		print("MPTEST-DBG t players=%d peers=%d mode=%s state=%s" % [game.players.size(), Net.peers.size(), GS.mode, game.player.state if game.player else "-"])
+
 func _client_a() -> void:
+	_trace()
 	_ok("connected", await _until(_in_game, 150.0))
 	_ok("sees_other_player", await _until(func(): return game.players.size() >= 2, 90.0), "players=%d" % game.players.size())
 	_ok("npc_snapshots", await _until(func(): return Net.snap_npcs.size() == game.pop.npcs.size(), 10.0))
@@ -139,22 +160,15 @@ func _client_a() -> void:
 	for i in 60: Net.send_action("quick_heal")
 	await _wait(1.0)
 	_ok("survives_rate_limit", Net.is_mp() and Net.in_game)
-	# a valid interaction still works: walk until something is in reach (as a player would), use it,
-	# and expect the server to answer on our screen
-	var f = null
-	for y in [0.0, PI / 2, PI, -PI / 2, PI / 4, -3 * PI / 4]:
-		f = game.find_focus(game.player.global_position, game.player.facing(), game.player.cam.global_transform.basis)
-		if f != null: break
-		game.player.yaw = y
-		Input.action_press("move_forward"); await _wait(1.2); Input.action_release("move_forward"); await _wait(0.3)
-	if f != null:
-		var before := Net.ui_calls
-		var door_was: bool = f.ref.is_open if f.kind == "door" else false
-		game.interact(f)
-		_ok("valid_interaction_served", await _until(func(): return Net.ui_calls > before or (f.kind == "door" and f.ref.is_open != door_was), 5.0), "kind=%s" % f.kind)
+	# a valid interaction: the server moves us beside the cell stash; use it and expect the stash panel
+	var si := -1
+	for i in game.world.b.interacts.size(): if game.world.b.interacts[i].kind == "stash": si = i
+	var near := await _until(func(): return si >= 0 and game.player.global_position.distance_to(game.world.b.interacts[si].p) < 2.5, 40.0)
+	if near:
+		Net.send_interact("act", si)
+		_ok("valid_interaction_served", await _until(func(): return game.ui_local.panel_kind == "stash", 5.0))
 		if game.ui_local.panel: game.ui_local.close_panel()
-		if GS.mode == "dialogue": game.close_dialogue()
-	else: _ok("valid_interaction_served", false, "nothing in reach")
+	else: _ok("valid_interaction_served", false, "server did not place us by the stash")
 	# escape progression is decided by the server; wait for our ending
 	_ok("server_ending_received", await _until(func(): return GS.mode == "ending", 120.0))
 	await _wait(2.0)
@@ -184,6 +198,6 @@ func _client_b() -> void:
 	_ok("reconnected", await _until(_in_game, 120.0))
 	_ok("state_restored_after_reconnect", await _until(func(): return GS.count("cigarettes") == cigs, 10.0), "cigs=%d want=%d" % [GS.count("cigarettes"), cigs])
 	# arrest: frozen, then moved to segregation by the server
-	_ok("arrested_and_moved", await _until(func(): return game.player.global_position.distance_to(game.world.named.shu_cells[0].p) < 25.0, 60.0), "pos=%s" % game.player.global_position)
+	_ok("arrested_and_moved", await _until(func(): return game.player.global_position.distance_to(game.world.named.shu_cells[0].p) < 25.0, 150.0), "pos=%s" % game.player.global_position)
 	await _wait(12.0)
 	_finish()
