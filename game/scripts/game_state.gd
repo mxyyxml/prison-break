@@ -91,6 +91,14 @@ var mode = "menu"
 var paused = false
 var last_phase = ""
 
+func _init() -> void:
+	# Exported builds ship characters in extra packs (chars_N.pck, each under 100 MB) next to the main pack.
+	if OS.has_feature("template"):
+		var dir := OS.get_executable_path().get_base_dir()
+		for f in DirAccess.get_files_at(dir):
+			if f.begins_with("chars_") and f.ends_with(".pck") and not ProjectSettings.load_resource_pack(dir.path_join(f)):
+				push_error("could not load " + f)
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	reset()

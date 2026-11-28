@@ -179,7 +179,7 @@ func main_menu(show: bool) -> void:
 		v.add_child(b); b.modulate.a = 0; b.position.x = -40
 		var tw = create_tween(); tw.tween_interval(0.08 * i); tw.tween_property(b, "modulate:a", 1.0, 0.35); i += 1
 	btns[0].grab_focus.call_deferred()
-	var ver = _label("v1.0.0  ·  Built with Godot Engine & Blender", F_BODY, 14, Color(1, 1, 1, 0.35)); ver.anchor_top = 1; ver.anchor_bottom = 1; ver.position = Vector2(110, -50); menu.add_child(ver)
+	var ver = _label("v1.1.0  ·  Built with Godot Engine & Blender", F_BODY, 14, Color(1, 1, 1, 0.35)); ver.anchor_top = 1; ver.anchor_bottom = 1; ver.position = Vector2(110, -50); menu.add_child(ver)
 	var q = _label("\"Nobody inside Ashgrove has ever listened.\"", F_BODY, 18, Color(1, 1, 1, 0.5)); q.anchor_left = 1; q.anchor_right = 1; q.anchor_top = 1; q.anchor_bottom = 1; q.position = Vector2(-560, -60); menu.add_child(q)
 
 func credits() -> void:

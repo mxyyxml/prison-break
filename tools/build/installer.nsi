@@ -6,7 +6,7 @@ SetCompressor /SOLID lzma
 
 !define NAME "DEADLOCK The Escape"
 !define EXE "DeadlockTheEscape.exe"
-!define VERSION "1.0.0"
+!define VERSION "1.1.0"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DeadlockTheEscape"
 
 Name "DEADLOCK: The Escape"
@@ -42,6 +42,7 @@ Section "Game" SecGame
   SetOutPath "$INSTDIR"
   File "..\..\build\windows\DeadlockTheEscape.exe"
   File "..\..\build\windows\DeadlockTheEscape.pck"
+  File "..\..\build\windows\chars_*.pck"
   File "..\..\README.md"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\${NAME}"
@@ -61,6 +62,7 @@ SectionEnd
 Section "Uninstall"
   Delete "$INSTDIR\DeadlockTheEscape.exe"
   Delete "$INSTDIR\DeadlockTheEscape.pck"
+  Delete "$INSTDIR\chars_*.pck"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

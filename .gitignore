@@ -7,3 +7,6 @@ build/linux/
 # textures Godot extracts from character GLBs at import time
 game/assets/models/characters/*.png
 game/assets/models/characters/*.jpg
+
+# installer is ~260 MB (over GitHub's 100 MB file limit): build it with tools/build/installer.nsi
+build/DeadlockTheEscape-Setup-*.exe

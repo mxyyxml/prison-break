@@ -10,8 +10,8 @@ was synthesized from scratch.
 
 | Option | How |
 |---|---|
-| **Installer** | Run `build/DeadlockTheEscape-Setup-1.0.0.exe`. It adds Start-menu and desktop shortcuts and an uninstaller. |
-| **Portable** | Keep `DeadlockTheEscape.exe` and `DeadlockTheEscape.pck` together in one folder (`build/windows/`), then double-click the `.exe`. |
+| **Portable (in this repo)** | Keep everything in `build/windows/` together: `DeadlockTheEscape.exe`, `DeadlockTheEscape.pck` and `chars_1.pck` … `chars_6.pck`. Then double-click the `.exe`. The character packs are split into files under 100 MB so they fit in GitHub. |
+| **Installer** | `build/DeadlockTheEscape-Setup-1.1.0.exe` (about 260 MB). It adds Start-menu and desktop shortcuts and an uninstaller. It is too large to commit to GitHub, so build it with `cd tools/build && makensis installer.nsi` after exporting. |
 
 No browser, server or editor is needed. Saves and settings live in `%APPDATA%\DeadlockTheEscape\`.
 
@@ -128,7 +128,7 @@ tools/blender/             asset-generation scripts (run headless with Blender 4
 tools/audio/               sound synthesis (Python + NumPy)
 tools/build/               icon patcher + NSIS installer script
 build/windows/             packaged Windows x64 release (DeadlockTheEscape.exe + .pck)
-build/DeadlockTheEscape-Setup-1.0.0.exe   Windows installer
+build/DeadlockTheEscape-Setup-1.1.0.exe   Windows installer
 ```
 
 ## Rebuilding from source
@@ -141,6 +141,7 @@ blender -b -P tools/blender/props.py      -- game/assets/models/props
 python3 tools/audio/synth.py game/assets/audio
 godot --headless --path game --editor --quit-after 3          # import assets
 godot --headless --path game --export-release "Windows Desktop" ../build/windows/DeadlockTheEscape.exe
+for i in 1 2 3 4 5 6; do godot --headless --path game --export-pack "chars_$i" ../build/windows/chars_$i.pck; done   # character packs (< 100 MB each)
 python3 tools/build/patch_icon.py build/windows/DeadlockTheEscape.exe game/assets/ui/icon.ico
 cd tools/build && makensis installer.nsi
 ```
